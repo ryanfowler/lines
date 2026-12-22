@@ -21,7 +21,7 @@
 // SOFTWARE.
 
 use crossbeam::channel::{Sender, unbounded};
-use ignore::{WalkBuilder, WalkState};
+use ignore::{DirEntry, WalkBuilder, WalkState};
 use regex::Regex;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
@@ -59,7 +59,7 @@ pub fn visit_path_parallel(
                 if should_exclude_path(path, &patterns) {
                     return WalkState::Skip;
                 }
-                if path.is_dir() {
+                if is_dir(&entry) {
                     return WalkState::Continue;
                 }
                 let Some(ext) = path.extension() else {
@@ -96,6 +96,17 @@ pub fn visit_path_parallel(
         }
     }
     Ok(map_to_vec(langs))
+}
+
+/// Report whether an entry is a directory, or a symlink to a directory.
+///
+/// The directory listing already gives the type of most entries. Only a symlink,
+/// or an entry of unknown type, needs a `stat` call.
+fn is_dir(entry: &DirEntry) -> bool {
+    match entry.file_type() {
+        Some(file_type) if !file_type.is_symlink() => file_type.is_dir(),
+        _ => entry.path().is_dir(),
+    }
 }
 
 fn lines_in_file(path: &Path, buf: &mut [u8]) -> io::Result<u64> {
@@ -271,5 +282,48 @@ mod tests {
     fn test_should_exclude_path_no_filename() {
         let patterns: Vec<regex::Regex> = vec![];
         assert!(!should_exclude_path(Path::new("/"), &patterns));
+    }
+
+    /// An empty temporary directory that is removed on drop, also after a panic.
+    #[cfg(unix)]
+    struct TempDir(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("lines-{name}-{}", std::process::id()));
+            // A killed run with the same process ID can leave files behind.
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            TempDir(path)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_visit_directories_and_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new("visit");
+        let root = &temp.0;
+        let dir = root.join("dir.rs");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.rs"), "one\ntwo\n").unwrap();
+        symlink(dir.join("a.rs"), root.join("file_link.rs")).unwrap();
+        symlink(&dir, root.join("dir_link.rs")).unwrap();
+
+        let langs = super::visit_path_parallel(root, &[]).unwrap();
+
+        // A symlink to a file is counted. A symlink to a directory is not followed.
+        assert_eq!(langs.len(), 1);
+        assert_eq!(langs[0].num_files, 2);
+        assert_eq!(langs[0].num_lines, 4);
     }
 }

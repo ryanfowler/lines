@@ -26,6 +26,10 @@ mod cli;
 mod fs;
 mod lang;
 
+// The program allocates little and exits quickly, so the startup cost of mimalloc
+// is larger than its gain over the glibc allocator. Other system allocators, such
+// as the one in musl, can be slow with many threads. Use mimalloc for those.
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

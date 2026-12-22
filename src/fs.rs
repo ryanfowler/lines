@@ -33,6 +33,12 @@ use std::sync::Arc;
 use crate::cli;
 use crate::lang;
 
+/// The size of the read buffer of each thread.
+///
+/// Keep this well below 128 KiB, the default `mmap` threshold of glibc. Larger
+/// buffers were slower in benchmarks, although they need fewer `read` calls.
+const READ_BUFFER_SIZE: usize = 64 * 1024;
+
 pub fn visit_path_parallel(
     path: &Path,
     exclude_patterns: &[String],
@@ -45,7 +51,7 @@ pub fn visit_path_parallel(
         .build_parallel()
         .run(|| {
             let patterns = Arc::clone(&compiled_patterns);
-            let mut buf = vec![0u8; 1 << 18].into_boxed_slice();
+            let mut buf = vec![0u8; READ_BUFFER_SIZE].into_boxed_slice();
             let mut map = Map {
                 s: ch_s.clone(),
                 map: FxHashMap::default(),

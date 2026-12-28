@@ -33,4 +33,4 @@ serde_json = { version = "1.0.157" }
 
 # The glibc allocator is faster for this program. See src/main.rs.
 [target.'cfg(not(all(target_os = "linux", target_env = "gnu")))'.dependencies]
-mimalloc = { version = "0.1.52" }
+mimalloc = { version = "3.7.3" }
